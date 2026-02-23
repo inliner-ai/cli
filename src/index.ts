@@ -3,7 +3,7 @@
 import { readFile, writeFile } from 'node:fs/promises';
 import { basename, extname } from 'node:path';
 
-const VERSION = '0.1.9';
+const VERSION = '0.1.10';
 const IMG_BASE = process.env.INLINER_IMG_URL || 'https://img.inliner.ai';
 const API_BASE = process.env.INLINER_API_URL || 'https://api.inliner.ai';
 
@@ -125,6 +125,106 @@ async function apiJson(
     throw new Error(`API ${res.status}: ${body}`);
   }
   return res.json();
+}
+
+interface RecommendUrlResponse {
+  recommendedSlug: string;
+  alternativeSlugs: string[];
+  fullPath: string;
+  fullUrl: string;
+}
+
+function parseDataUrlToBuffer(dataUrl?: string): Buffer | null {
+  if (!dataUrl || typeof dataUrl !== 'string') return null;
+  if (!dataUrl.startsWith('data:')) return null;
+  const parts = dataUrl.split(',', 2);
+  if (parts.length !== 2 || !parts[1]) return null;
+  return Buffer.from(parts[1], 'base64');
+}
+
+function smartUrlEnabled(flags: Record<string, string | boolean>): boolean {
+  // Default ON, disable with --no-smart-url
+  return !flagBool(flags, 'no-smart-url');
+}
+
+async function recommendUrlSlug(
+  prompt: string,
+  project: string,
+  format: string,
+  apiKey: string,
+  apiBase: string,
+  width?: number,
+  height?: number,
+): Promise<RecommendUrlResponse | null> {
+  try {
+    return await apiJson('/url/recommend', apiKey, apiBase, {
+      method: 'POST',
+      body: JSON.stringify({
+        prompt,
+        project,
+        width,
+        height,
+        extension: format,
+      }),
+    });
+  } catch {
+    return null;
+  }
+}
+
+async function generateWithSmartSlug(
+  prompt: string,
+  project: string,
+  format: string,
+  apiKey: string,
+  apiBase: string,
+  width?: number,
+  height?: number,
+): Promise<{ data: Buffer; url: string; contentPath: string }> {
+  const recommendation = await recommendUrlSlug(prompt, project, format, apiKey, apiBase, width, height);
+  const fallbackSlug = sanitize(prompt);
+  const recommendedSlug = recommendation?.recommendedSlug || fallbackSlug;
+
+  const generationResult = await apiJson('/content/generate', apiKey, apiBase, {
+    method: 'POST',
+    body: JSON.stringify({
+      prompt,
+      project,
+      slug: recommendedSlug,
+      width,
+      height,
+      extension: format,
+    }),
+  });
+
+  const contentPath: string =
+    typeof generationResult?.prompt === 'string' && generationResult.prompt.length > 0
+      ? generationResult.prompt.replace(/^\//, '')
+      : `${project}/${recommendedSlug}.${format}`;
+
+  const url = `${IMG_BASE}/${contentPath}`;
+  const dataFromResponse = parseDataUrlToBuffer(generationResult?.mediaAsset?.data);
+  if (dataFromResponse) {
+    return { data: dataFromResponse, url, contentPath };
+  }
+
+  const fetched = await fetch(url, {
+    headers: { Authorization: `Bearer ${apiKey}` },
+  });
+  if (!fetched.ok) {
+    const polled = await pollImage(contentPath, apiKey, apiBase, 'Generating');
+    return {
+      data: polled.data,
+      url: polled.url,
+      contentPath,
+    };
+  }
+
+  return {
+    data: Buffer.from(await fetched.arrayBuffer()),
+    url,
+    contentPath,
+  };
 }
 
 function sanitize(text: string): string {
@@ -305,14 +405,27 @@ async function cmdGenerate(pos: string[], flags: Record<string, string | boolean
   const dims = parseDimensions(flags);
   const format = flagStr(flags, 'format', 'f') || 'png';
 
+  if (smartUrlEnabled(flags)) {
+    const result = await generateWithSmartSlug(
+      prompt,
+      project,
+      format,
+      apiKey,
+      apiBase,
+      dims?.width,
+      dims?.height,
+    );
+    process.stderr.write(`Generating (smart URL): ${result.url}\n`);
+    await outputImage(result.data, result.url, flags);
+    return;
+  }
+
+  // Legacy behavior
   const slug = sanitize(prompt);
-  // Only include dimensions in path if explicitly specified, otherwise let API decide (1024x1024)
   const contentPath = dims && dims.width && dims.height
     ? `${project}/${slug}_${dims.width}x${dims.height}.${format}`
     : `${project}/${slug}.${format}`;
-
-  process.stderr.write(`Generating: ${IMG_BASE}/${contentPath}\n`);
-
+  process.stderr.write(`Generating (legacy URL): ${IMG_BASE}/${contentPath}\n`);
   const result = await pollImage(contentPath, apiKey, apiBase, 'Generating');
   await outputImage(result.data, result.url, flags);
 }
@@ -644,6 +757,7 @@ Options:
   --width <n>          Width  (alternative to --size)
   --height <n>         Height (alternative to --size)
   -f, --format <fmt>   png or jpg (default: png)
+  --no-smart-url       Disable smart URL recommendation and use legacy slug path
   -o, --output <file>  Save image to file
 
 Output:
@@ -717,11 +831,13 @@ Smart Mode (no command):
   • "sunset-landscape_1200x600.png" → generates 1200x600 PNG, saves to file
   • "image.jpg" -o custom.png → generates 800x600 JPG, saves to custom.png
   Auto-detects dimensions, format, and output filename from the input string.
+  Uses smart URL recommendation by default for concise, readable URLs from long prompts.
   Files with extensions are automatically saved; use -o to override filename.
 
 Global options:
   --api-key <key>     API key (or set INLINER_API_KEY)
   --api-url <url>     API base URL (default: https://api.inliner.ai)
+  --no-smart-url      Disable smart URL recommendation and use legacy slug path
   --json              Output raw JSON (projects, images, usage)
   -h, --help          Show help for a command
   -v, --version       Show version
@@ -836,14 +952,27 @@ async function cmdSmartGenerate(input: string, flags: Record<string, string | bo
     flags.output = parsed.outputFile;
   }
   
-  // Call generate with parsed values
+  if (smartUrlEnabled(flags)) {
+    const result = await generateWithSmartSlug(
+      parsed.description,
+      project,
+      format,
+      apiKey,
+      apiBase,
+      width,
+      height,
+    );
+    process.stderr.write(`Generating (smart URL): ${result.url}\n`);
+    await outputImage(result.data, result.url, flags);
+    return;
+  }
+
+  // Legacy behavior
   const slug = sanitize(parsed.description);
-  // Only include dimensions in path if explicitly specified, otherwise let API decide (1024x1024)
   const contentPath = width && height
     ? `${project}/${slug}_${width}x${height}.${format}`
     : `${project}/${slug}.${format}`;
-  
-  process.stderr.write(`Generating: ${IMG_BASE}/${contentPath}\n`);
+  process.stderr.write(`Generating (legacy URL): ${IMG_BASE}/${contentPath}\n`);
   const result = await pollImage(contentPath, apiKey, apiBase, 'Generating');
   await outputImage(result.data, result.url, flags);
 }

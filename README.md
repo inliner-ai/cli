@@ -56,6 +56,12 @@ inliner-ai "test-image_800x600.png"
 # → Uses your default project automatically, saves to test-image_800x600.png
 ```
 
+Smart URL behavior (default):
+- The CLI calls `POST /url/recommend` to create a concise, readable slug.
+- It then calls `POST /content/generate` with your full prompt + that slug.
+- Result: long descriptive prompts still generate high-quality images, while URLs remain short and SEO-friendly.
+- Use `--no-smart-url` to force legacy prompt-to-slug behavior.
+
 **Supported patterns:**
 - `description_WxH.jpg` or `description_WxH.png` → extracts dimensions and format, **saves to file**
 - `description WxH` → extracts dimensions, defaults to PNG, **outputs URL**
@@ -92,6 +98,7 @@ Options:
 | `--size WxH` | Dimensions (default: API decides, usually 1024x1024) |
 | `--width`, `--height` | Alternative to --size |
 | `-f, --format` | `png` or `jpg` (default: png) |
+| `--no-smart-url` | Disable smart URL recommendation and use legacy slug path |
 | `-o, --output` | Save to file |
 
 ### edit
