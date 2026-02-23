@@ -1,0 +1,40 @@
+{
+  "name": "@inliner/cli",
+  "version": "0.1.9",
+  "description": "CLI for Inliner.ai — generate and edit AI images from the terminal",
+  "main": "dist/index.js",
+  "bin": {
+    "inliner-ai": "./dist/index.js"
+  },
+  "scripts": {
+    "build": "tsc",
+    "start": "node dist/index.js",
+    "dev": "ts-node src/index.ts"
+  },
+  "keywords": [
+    "inliner",
+    "cli",
+    "ai-images",
+    "image-generation",
+    "image-editing",
+    "terminal"
+  ],
+  "author": "Inliner <support@inliner.ai>",
+  "license": "MIT",
+  "homepage": "https://inliner.ai",
+  "repository": {
+    "type": "git",
+    "url": "https://github.com/inliner-ai/cli"
+  },
+  "devDependencies": {
+    "typescript": "^5.3.0",
+    "@types/node": "^20.0.0"
+  },
+  "files": [
+    "dist/",
+    "README.md"
+  ],
+  "engines": {
+    "node": ">=18"
+  }
+}
