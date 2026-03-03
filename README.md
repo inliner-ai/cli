@@ -212,6 +212,9 @@ inliner-ai metadata update --ids 111,222 --caption "Homepage hero" --alt-text "T
 
 # Update custom metadata JSON
 inliner-ai metadata update --ids 111 --custom-metadata '{"campaign":"spring-2026"}'
+
+# Clear a field by passing an empty string
+inliner-ai metadata update --ids 111 --caption ""
 ```
 
 ### usage
