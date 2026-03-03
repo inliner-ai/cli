@@ -69,6 +69,14 @@ function flagStr(flags, ...keys) {
 function flagBool(flags, ...keys) {
     return flag(flags, ...keys) === true;
 }
+function parseCsv(input) {
+    if (!input)
+        return [];
+    return input
+        .split(',')
+        .map(v => v.trim())
+        .filter(Boolean);
+}
 function getApiKey(flags) {
     const k = flagStr(flags, 'api-key');
     if (k)
@@ -567,6 +575,108 @@ async function cmdUsage(flags) {
         console.log(`  ${name}${used} / ${total}${pct}`);
     }
 }
+async function cmdTags(pos, flags) {
+    const action = (pos[0] || 'list').toLowerCase();
+    const apiKey = getApiKey(flags);
+    const apiBase = getApiBase(flags);
+    if (action === 'list' || action === 'ls') {
+        const data = await apiJson('/content/tags', apiKey, apiBase);
+        const tags = data.tags || data;
+        if (flagBool(flags, 'json')) {
+            process.stdout.write(JSON.stringify(tags, null, 2) + '\n');
+            return;
+        }
+        if (!Array.isArray(tags) || tags.length === 0) {
+            console.log('No tags found.');
+            return;
+        }
+        const hdr = 'TAG'.padEnd(30) + 'COUNT';
+        console.log(hdr);
+        console.log('-'.repeat(hdr.length));
+        for (const row of tags) {
+            const tag = String(row.tag || '').padEnd(30);
+            const count = String(row.count ?? 0);
+            console.log(`${tag}${count}`);
+        }
+        return;
+    }
+    const ids = parseCsv(flagStr(flags, 'ids', 'content-ids', 'i'));
+    const tags = parseCsv(flagStr(flags, 'tags', 't'));
+    if (ids.length === 0) {
+        die('Error: --ids is required (comma-separated content IDs).');
+    }
+    if (tags.length === 0) {
+        die('Error: --tags is required (comma-separated tag names).');
+    }
+    let path = '';
+    if (action === 'add') {
+        path = '/content/tags';
+    }
+    else if (action === 'remove' || action === 'rm') {
+        path = '/content/tags/remove';
+    }
+    else if (action === 'replace') {
+        path = '/content/tags/replace';
+    }
+    else {
+        die('Usage: inliner-ai tags <list|add|remove|replace> [--ids <id1,id2>] [--tags <tag1,tag2>] [--json]');
+    }
+    const data = await apiJson(path, apiKey, apiBase, {
+        method: 'POST',
+        body: JSON.stringify({ contentIds: ids, tags }),
+    });
+    if (flagBool(flags, 'json')) {
+        process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+        return;
+    }
+    console.log(data.message || 'Tags updated successfully.');
+}
+async function cmdMetadata(pos, flags) {
+    const action = (pos[0] || 'update').toLowerCase();
+    if (action !== 'update') {
+        die('Usage: inliner-ai metadata update --ids <id1,id2> [--title "..."] [--description "..."] [--alt-text "..."] [--caption "..."] [--custom-metadata \'{"k":"v"}\'] [--json]');
+    }
+    const apiKey = getApiKey(flags);
+    const apiBase = getApiBase(flags);
+    const ids = parseCsv(flagStr(flags, 'ids', 'content-ids', 'i'));
+    if (ids.length === 0) {
+        die('Error: --ids is required (comma-separated content IDs).');
+    }
+    const metadata = {};
+    const title = flagStr(flags, 'title');
+    const description = flagStr(flags, 'description');
+    const altText = flagStr(flags, 'alt-text', 'alt');
+    const caption = flagStr(flags, 'caption');
+    const customMetadata = flagStr(flags, 'custom-metadata', 'custom');
+    if (title !== undefined)
+        metadata.title = title;
+    if (description !== undefined)
+        metadata.description = description;
+    if (altText !== undefined)
+        metadata.altText = altText;
+    if (caption !== undefined)
+        metadata.caption = caption;
+    if (customMetadata !== undefined) {
+        try {
+            metadata.customMetadata = JSON.parse(customMetadata);
+        }
+        catch {
+            die('Error: --custom-metadata must be valid JSON.');
+        }
+    }
+    if (Object.keys(metadata).length === 0) {
+        die('Error: provide at least one metadata field (--title/--description/--alt-text/--caption/--custom-metadata).');
+    }
+    const data = await apiJson('/content/metadata', apiKey, apiBase, {
+        method: 'POST',
+        body: JSON.stringify({ contentIds: ids, metadata }),
+    });
+    if (flagBool(flags, 'json')) {
+        process.stdout.write(JSON.stringify(data, null, 2) + '\n');
+        return;
+    }
+    console.log(data.message || 'Metadata updated successfully.');
+}
 async function cmdCreateProject(pos, flags) {
     const project = pos[0];
     if (!project) {
@@ -691,13 +801,54 @@ Supported patterns (with --project):
   <!-- inliner: hero image 1200x600 png -->   \u2192 <img src="..." .../>
   <img data-inliner="product shot" width="800" height="600">
 
-With --embed:
+  With --embed:
   Downloads all img.inliner.ai images and replaces with data: URIs.
 
-Examples:
+  Examples:
   inliner-ai inline template.html -p acme > output.html
   cat email.html | inliner-ai inline --embed > email-inlined.html
   inliner-ai inline page.html -p site --embed -o final.html`);
+    }
+    else if (cmd === 'tags' || cmd === 'tag') {
+        console.log(`Usage: inliner-ai tags <list|add|remove|replace> [options]
+
+Manage image tags from the terminal.
+
+Subcommands:
+  list                      List account tags with usage counts
+  add      --ids --tags     Add tags to one or more assets
+  remove   --ids --tags     Remove tags from one or more assets
+  replace  --ids --tags     Replace all tags on one or more assets
+
+Options:
+  --ids <id1,id2>           Comma-separated content IDs
+  --tags <tag1,tag2>        Comma-separated tags
+  --json                    Output raw JSON
+
+Examples:
+  inliner-ai tags list
+  inliner-ai tags add --ids 111,222 --tags hero,banner
+  inliner-ai tags remove --ids 111 --tags old-tag
+  inliner-ai tags replace --ids 111 --tags product,launch`);
+    }
+    else if (cmd === 'metadata' || cmd === 'meta') {
+        console.log(`Usage: inliner-ai metadata update --ids <id1,id2> [options]
+
+Bulk update metadata on existing assets.
+
+Options:
+  --ids <id1,id2>                 Comma-separated content IDs (required)
+  --title <text>                  Title override
+  --description <text>            Description override
+  --alt-text <text>               Alt text override
+  --caption <text>                Caption override
+  --custom-metadata <json>        JSON metadata object
+  --json                          Output raw JSON
+
+Examples:
+  inliner-ai metadata update --ids 111,222 --caption "Homepage hero"
+  inliner-ai metadata update --ids 111 --alt-text "Team collaborating at whiteboard"
+  inliner-ai metadata update --ids 111 --custom-metadata '{"campaign":"spring-2026"}'`);
     }
     else {
         console.log(`inliner-ai \u2014 AI image generation from the terminal
@@ -712,6 +863,8 @@ Commands:
   projects, proj      List your projects
   create-project      Create a new project (reserves namespace)
   images, img         List generated images
+  tags, tag           List/add/remove/replace tags
+  metadata, meta      Update metadata on existing assets
   usage, u            Show credit usage
 
 Smart Mode (no command):
@@ -728,7 +881,7 @@ Global options:
   --api-key <key>     API key (or set INLINER_API_KEY)
   --api-url <url>     API base URL (default: https://api.inliner.ai)
   --no-smart-url      Disable smart URL recommendation and use legacy slug path
-  --json              Output raw JSON (projects, images, usage)
+  --json              Output raw JSON (projects, images, usage, tags, metadata)
   -h, --help          Show help for a command
   -v, --version       Show version
 
@@ -748,6 +901,9 @@ Examples:
   inliner-ai projects
   inliner-ai create-project my-project --name "My Project"
   inliner-ai usage
+  inliner-ai tags list
+  inliner-ai tags add --ids id1,id2 --tags hero,banner
+  inliner-ai metadata update --ids id1,id2 --caption "Homepage hero"
 
 Environment:
   INLINER_API_KEY          API key (from Account > API Keys)
@@ -880,6 +1036,14 @@ async function main() {
             case 'images':
             case 'img':
                 await cmdImages(flags);
+                break;
+            case 'tags':
+            case 'tag':
+                await cmdTags(positional, flags);
+                break;
+            case 'metadata':
+            case 'meta':
+                await cmdMetadata(positional, flags);
                 break;
             case 'usage':
             case 'u':

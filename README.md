@@ -184,6 +184,36 @@ inliner-ai img -p myproject --limit 20
 inliner-ai img --search "hero" --json
 ```
 
+### tags
+
+Manage tags for existing assets.
+
+```bash
+# List account tags with usage counts
+inliner-ai tags list
+
+# Add tags to multiple assets
+inliner-ai tags add --ids 111,222 --tags hero,banner
+
+# Remove tags
+inliner-ai tags remove --ids 111 --tags outdated
+
+# Replace all tags
+inliner-ai tags replace --ids 111 --tags product,launch
+```
+
+### metadata
+
+Bulk update metadata on existing assets.
+
+```bash
+# Update caption and alt text on multiple assets
+inliner-ai metadata update --ids 111,222 --caption "Homepage hero" --alt-text "Team collaborating"
+
+# Update custom metadata JSON
+inliner-ai metadata update --ids 111 --custom-metadata '{"campaign":"spring-2026"}'
+```
+
 ### usage
 
 Show credit usage for your account.
