@@ -3,7 +3,7 @@
 Object.defineProperty(exports, "__esModule", { value: true });
 const promises_1 = require("node:fs/promises");
 const node_path_1 = require("node:path");
-const VERSION = '0.1.10';
+const VERSION = '0.1.11';
 const IMG_BASE = process.env.INLINER_IMG_URL || 'https://img.inliner.ai';
 const API_BASE = process.env.INLINER_API_URL || 'https://api.inliner.ai';
 function parseArgs(argv) {
@@ -540,13 +540,13 @@ async function cmdImages(flags) {
         process.stdout.write(JSON.stringify(data, null, 2) + '\n');
         return;
     }
-    const images = data.images || [];
+    const images = data.items || data.images || [];
     if (!images.length) {
         console.log('No images found.');
         return;
     }
     for (const img of images) {
-        const url = img.url || `${IMG_BASE}/${img.prompt || ''}`;
+        const url = img.url || (img.prompt ? `${IMG_BASE}/${String(img.prompt).replace(/^\//, '')}` : img.fileUrl || '');
         const dims = img.width && img.height ? ` (${img.width}x${img.height})` : '';
         const date = img.createdTs ? `  ${new Date(img.createdTs).toLocaleDateString()}` : '';
         console.log(`${url}${dims}${date}`);

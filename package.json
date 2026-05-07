@@ -1,6 +1,6 @@
 {
   "name": "@inliner/cli",
-  "version": "0.1.10",
+  "version": "0.1.11",
   "description": "CLI for Inliner.ai — generate and edit AI images from the terminal",
   "main": "dist/index.js",
   "bin": {
